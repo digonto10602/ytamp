@@ -8,6 +8,7 @@ travel to YouTube itself.
 """
 from __future__ import annotations
 
+import copy
 import json
 import shutil
 from pathlib import Path
@@ -65,7 +66,7 @@ KNOWN_BROWSERS = [
 
 
 def _merge(base: dict, override: dict) -> dict:
-    out = dict(base)
+    out = copy.deepcopy(base)
     for key, value in (override or {}).items():
         if isinstance(value, dict) and isinstance(out.get(key), dict):
             out[key] = _merge(out[key], value)
@@ -78,11 +79,12 @@ class Config:
     def __init__(self, data: dict, path: Path):
         self.data = data
         self.path = path
+        self._changed: set = set()     # (section, key) pairs set this session
 
     @classmethod
     def load(cls) -> "Config":
         path = config_dir() / "config.json"
-        data = dict(DEFAULTS)
+        data = _merge(DEFAULTS, {})
         if path.exists():
             try:
                 data = _merge(DEFAULTS, json.loads(path.read_text()))
@@ -92,17 +94,34 @@ class Config:
         return cls(data, path)
 
     def save(self) -> None:
+        """Write only what this session changed on top of the file as it is now.
+
+        Rewriting the whole in-memory copy let a long-running window (or one
+        open while the file was edited by hand) silently revert other
+        settings, e.g. reset sign-in back to anonymous when it quit.
+        """
+        on_disk = {}
+        try:
+            if self.path.exists():
+                on_disk = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            on_disk = {}
+        merged = _merge(DEFAULTS, on_disk)
+        for section, key in self._changed:
+            merged.setdefault(section, {})[key] = self.data.get(section, {}).get(key)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(self.data, indent=2) + "\n")
+            self.path.write_text(json.dumps(merged, indent=2) + "\n")
         except OSError:
-            pass
+            return
+        self.data = merged
 
     def get(self, section: str, key: str, fallback=None):
         return self.data.get(section, {}).get(key, DEFAULTS.get(section, {}).get(key, fallback))
 
     def set(self, section: str, key: str, value) -> None:
         self.data.setdefault(section, {})[key] = value
+        self._changed.add((section, key))
 
     # --- authentication -------------------------------------------------
     @property
