@@ -22,6 +22,12 @@ DEFAULTS = {
         "mode": "none",
         "browser": "firefox",
         "profile": "",
+        # Where Chromium-family browsers keep their cookie encryption key.
+        # "auto" picks gnomekeyring (libsecret) because yt-dlp does not
+        # recognise Hyprland and would otherwise guess "basictext" and fail
+        # to decrypt every cookie. Other values: "" (let yt-dlp guess),
+        # "gnomekeyring", "kwallet6", "kwallet5", "basictext".
+        "keyring": "auto",
         "cookie_file": "",
     },
     "player": {
@@ -47,6 +53,9 @@ DEFAULTS = {
         "source": "auto",         # "auto" = follow the default sink's monitor
     },
 }
+
+# Browsers whose cookies are encrypted with a key kept in the system keyring.
+CHROMIUM_FAMILY = {"chrome", "chromium", "brave", "edge", "opera", "vivaldi", "whale"}
 
 # Browsers yt-dlp can pull cookies from, in the order we suggest them.
 KNOWN_BROWSERS = [
@@ -108,13 +117,21 @@ class Config:
             return "cookies:file"
         return "anonymous"
 
+    def browser_spec(self) -> str:
+        """yt-dlp's BROWSER[+KEYRING][:PROFILE] value for --cookies-from-browser."""
+        browser = self.get("auth", "browser", "firefox")
+        profile = self.get("auth", "profile", "")
+        keyring = self.get("auth", "keyring", "auto") or ""
+        if keyring == "auto":
+            keyring = "gnomekeyring" if browser in CHROMIUM_FAMILY else ""
+        spec = f"{browser}+{keyring}" if keyring and browser in CHROMIUM_FAMILY else browser
+        return f"{spec}:{profile}" if profile else spec
+
     def ytdlp_auth_args(self) -> list:
         """Auth flags for a direct yt-dlp invocation."""
         mode = self.auth_mode
         if mode == "browser":
-            browser = self.get("auth", "browser", "firefox")
-            profile = self.get("auth", "profile", "")
-            return ["--cookies-from-browser", f"{browser}:{profile}" if profile else browser]
+            return ["--cookies-from-browser", self.browser_spec()]
         if mode == "cookiefile":
             path = self.get("auth", "cookie_file", "")
             if path and Path(path).expanduser().exists():
@@ -125,10 +142,7 @@ class Config:
         """The same auth, expressed as mpv's ytdl_hook raw options."""
         mode = self.auth_mode
         if mode == "browser":
-            browser = self.get("auth", "browser", "firefox")
-            profile = self.get("auth", "profile", "")
-            value = f"{browser}:{profile}" if profile else browser
-            return [f"--ytdl-raw-options-append=cookies-from-browser={value}"]
+            return [f"--ytdl-raw-options-append=cookies-from-browser={self.browser_spec()}"]
         if mode == "cookiefile":
             path = self.get("auth", "cookie_file", "")
             if path and Path(path).expanduser().exists():

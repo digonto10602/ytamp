@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 
-from .util import clean_env, die_with_parent, runtime_dir
+from .util import clean_env, die_with_parent, runtime_dir, ytdlp_path
 
 # Properties mpv pushes to us whenever they change.
 OBSERVED = [
@@ -62,8 +62,9 @@ class MpvPlayer:
             f"--volume={volume}",
             "--cache=yes", "--demuxer-max-bytes=64MiB", "--demuxer-readahead-secs=30",
         ]
-        if shutil.which("yt-dlp"):
-            cmd.append("--script-opts=ytdl_hook-ytdl_path=/usr/bin/yt-dlp")
+        ytdlp = ytdlp_path()
+        if ytdlp:
+            cmd.append(f"--script-opts=ytdl_hook-ytdl_path={ytdlp}")
         cmd += self.config.mpv_auth_args()
 
         try:
@@ -171,7 +172,7 @@ class MpvPlayer:
         if event == "end-file":
             reason = msg.get("reason")
             if reason == "error":
-                self._log("playback error - the stream may need cookies (A)")
+                self._log("playback error - YouTube may want a signed-in session (L)")
             # "stop"/"redirect" are our own loadfile calls; only a natural
             # end-of-stream should advance the queue.
             if reason == "eof" and not self._loading and self.on_end:

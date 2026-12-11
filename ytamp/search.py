@@ -12,7 +12,7 @@ import subprocess
 import threading
 
 from .playlist import Track
-from .util import clean_env
+from .util import clean_env, ytdlp_path
 
 _URL_RE = re.compile(r"^(https?://|www\.)", re.I)
 _YT_HOST_RE = re.compile(r"(youtube\.com|youtu\.be|music\.youtube\.com)", re.I)
@@ -23,7 +23,7 @@ def looks_like_url(text: str) -> bool:
 
 
 def yt_dlp_available() -> bool:
-    return shutil.which("yt-dlp") is not None
+    return ytdlp_path() is not None
 
 
 class Searcher:
@@ -73,7 +73,7 @@ class Searcher:
             return [], "yt-dlp is not installed"
 
         limit = limit or int(self.config.get("search", "results", 25))
-        cmd = ["yt-dlp", "-J", "--flat-playlist", "--no-warnings", "--ignore-errors",
+        cmd = [ytdlp_path(), "-J", "--flat-playlist", "--no-warnings", "--ignore-errors",
                "--no-progress", "--socket-timeout", "20"]
         cmd += self.config.ytdlp_auth_args()
 
@@ -144,6 +144,8 @@ class Searcher:
             return "age-restricted - press L to sign in"
         if "could not copy" in text and "cookie" in text:
             return "could not read browser cookies (close the browser and retry)"
+        if "secretstorage not available" in text or "could not be decrypted" in text:
+            return "browser cookies could not be decrypted - check auth.keyring"
         if "unable to download" in text or "urlopen" in text or "timed out" in text:
             return "network error reaching YouTube"
         for line in stderr.splitlines():

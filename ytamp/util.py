@@ -6,6 +6,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 from pathlib import Path
 
 # Conda / toolchain variables leak into child processes and make system
@@ -18,7 +19,31 @@ def clean_env() -> dict:
     env = dict(os.environ)
     for key in _POISON:
         env.pop(key, None)
+    # Drop the conda env's bin dirs from PATH too: /usr/bin/yt-dlp starts with
+    # "#!/usr/bin/env python3", which would otherwise run under the env's
+    # Python (no python-secretstorage, so browser cookies cannot be decrypted).
+    prefixes = {p for p in (os.environ.get("CONDA_PREFIX"), sys.prefix) if p}
+    prefixes = {os.path.realpath(p) + os.sep for p in prefixes
+                if os.path.realpath(p) not in ("/usr", "/usr/local", "/")}
+    if prefixes and env.get("PATH"):
+        env["PATH"] = os.pathsep.join(
+            d for d in env["PATH"].split(os.pathsep)
+            if not any(os.path.realpath(d).startswith(p) for p in prefixes)
+        )
     return env
+
+
+def ytdlp_path() -> str | None:
+    """The yt-dlp to use for both search and playback.
+
+    Prefer the system package: it is kept current by pacman (YouTube breaks
+    old yt-dlp releases often) and can reach the system keyring through
+    python-secretstorage. A copy inside a conda env shadows it on PATH but is
+    usually older and lacks secretstorage, so browser cookies fail to decrypt.
+    """
+    if os.access("/usr/bin/yt-dlp", os.X_OK):
+        return "/usr/bin/yt-dlp"
+    return shutil.which("yt-dlp")
 
 
 def config_dir() -> Path:
